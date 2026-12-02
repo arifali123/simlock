@@ -57,8 +57,11 @@ The feature's measurements add:
   (`responsibility_spawnattrs_setdisclaim`) is its own responsible process:
   macOS shows the dialog for that program, from a launchd job too, and
   keeps the grant for it.
-- The grant is tied to that exact program. A copy in another folder, or an
-  ad-hoc-signed rebuild at the same path, is asked again.
+- The grant is tied to the program's signature and its path. A copy in
+  another folder, or an ad-hoc-signed rebuild at the same path, is asked
+  again. A rebuild signed with the same certificate at the same path keeps
+  it ([part 2](https://github.com/arifali123/simlock/issues/1#issuecomment-7341535786)).
+- The dialog shows for a program with no embedded Info.plist.
 
 The first reason no longer holds. The second is a setup step, and it costs
 nothing on the Macs and phones CoreDevice already serves, if CoreDevice
@@ -97,8 +100,9 @@ public frameworks: AVFoundation and CoreMediaIO. It never links CoreDevice.
 
 `simlock-device-capture` builds only on a Mac with Xcode 27. The USB source
 exists for the Macs and phones that program cannot serve, so it cannot live
-inside it. `pnpm build` builds the new program on every Mac, for the host
-architecture.
+inside it. `pnpm build` builds the new program on every Mac, universal
+(arm64 and x86_64) as the simulator program is: Intel Macs cannot run
+Xcode 27, so they are among the workers it exists for.
 
 ```mermaid
 flowchart LR
@@ -150,7 +154,12 @@ console do not change.
   its own child with the disclaim attribute before it touches AVFoundation.
   The permission then belongs to the program, whether the daemon runs
   under launchd or from a terminal, and never to `node` or the terminal
-  app.
+  app. The child ends within 1 s of its parent's exit, and the parent
+  passes on SIGINT and SIGTERM and exits with the child's code: the daemon
+  stops and kills only the process it started, and a child left behind
+  would hold the start lock.
+- **An embedded Info.plist** gives the program a fixed identifier and the
+  dialog its reason text.
 - **A stream never asks.** When the permission is missing, the program
   exits with its own code before it touches the phone, and the viewer gets
   a 503 that names `simlock device allow-camera`. A worker is often
@@ -159,7 +168,9 @@ console do not change.
 - **`simlock device allow-camera`** runs the program in a mode that asks,
   so macOS shows its dialog. A person runs it once at the Mac, from any
   terminal, and allows it.
-- **`simlock doctor`** reports whether the program holds the permission.
+- **`simlock doctor`** warns when the program does not hold the permission
+  while a cabled iPhone is attached. It says nothing on a Mac with no
+  phone, or once the permission is granted.
 
 ### 5. Releases sign the program with a Developer ID
 
@@ -173,8 +184,15 @@ Until the signing credentials are set up, the release workflow signs when
 its secrets are present and otherwise ships the ad-hoc build with a
 warning in its log. Such a release asks for the permission again on every
 worker that updates to it. A worker that builds simlock from source is
-ad-hoc too. In both cases `doctor` reports the permission as missing, and
-the stream's 503 names the command, as in §4.
+ad-hoc too. In both cases `doctor` warns, and the stream's 503 names the
+command, as in §4. A grant is also tied to the program's path; `simlock
+update` reinstalls through global npm into the same prefix, so an update
+does not move it.
+
+The physical test lane signs its build with a self-signed certificate kept
+on the lane Mac and installs it at a fixed path, so one grant serves every
+later lane build and the lane runs unattended. A Developer ID update is
+checked by hand once the credentials exist.
 
 ### 6. Ported code is recorded as vendored
 
