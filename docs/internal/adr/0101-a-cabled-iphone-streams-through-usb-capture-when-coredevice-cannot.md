@@ -10,7 +10,9 @@
   path now", for an iPhone or a Mac that CoreDevice cannot serve.
 - **Evidence:** agent-device's USB capture, merged in
   callstack/agent-device#5201, #5293 and #5308, measured on an iPhone 15 Pro
-  (iOS 18.5), an iPhone 15 Pro (iOS 27.2.1) and an iPhone 13 Pro.
+  (iOS 18.5), an iPhone 15 Pro (iOS 27.2.1) and an iPhone 13 Pro; and
+  [the feature's measurements](https://github.com/arifali123/simlock/issues/1#issuecomment-7340555278)
+  of sharing a phone and of the Camera permission, on the same phones.
 
 Shapes, limits and messages live in the feature's design tables (#1);
 this record holds the decisions and why.
@@ -40,6 +42,23 @@ it on real phones:
 - A phone leaves screen-capture mode for about 4 s after a capture closes;
   a start in that window finds no source.
 - Unplugging the phone ends the capture with its own exit code (#5308).
+
+The feature's measurements add:
+
+- Two USB captures of one phone run side by side at full rate, and either
+  can stop without a gap in the other. A capture that joins a running one
+  gets its first picture in about 0.45 s; a fresh one in 1.5 to 3.2 s.
+- A USB capture and a CoreDevice stream of one phone run side by side,
+  each without a gap while the other starts or stops.
+- macOS asks about the Camera permission for the *responsible* process:
+  the app at the top of the process tree. Under launchd that is the
+  daemon's `node`; from a terminal it is the terminal app. A program
+  spawned with the "disclaim" attribute
+  (`responsibility_spawnattrs_setdisclaim`) is its own responsible process:
+  macOS shows the dialog for that program, from a launchd job too, and
+  keeps the grant for it.
+- The grant is tied to that exact program. A copy in another folder, or an
+  ad-hoc-signed rebuild at the same path, is asked again.
 
 The first reason no longer holds. The second is a setup step, and it costs
 nothing on the Macs and phones CoreDevice already serves, if CoreDevice
@@ -113,26 +132,47 @@ console do not change.
   same file rules, from before it lists sources until its first picture.
   A simlock stream and an agent-device recording that start together then
   cannot swap phones.
-- **Settle.** A start within about 5 s of another capture of the same phone
-  closing waits for the phone to come back, inside the stream's
+- **Sharing.** A USB capture never takes a phone away from another
+  capture of it: not from another simlock stream, an agent-device
+  recording or a CoreDevice stream. Simlock adds no owner and no claim for
+  the phone's screen.
+- **Settle.** A start within about 5 s of the last capture of the same
+  phone closing waits for the phone to come back, inside the stream's
   first-frame limit.
 - **Still screens.** The source repeats its last picture, as the other
   sources do (ADR 0031 §3).
 - **Unplug.** The phone's disconnect ends the source with a reason, and
   the stream ends.
 
-### 4. The Camera permission is granted once, at the Mac, never by the daemon
+### 4. The program holds the Camera permission itself, granted once at the Mac
 
-The USB program checks the Camera permission and never asks for it. When
-it is missing, the program exits with its own code before it touches the
-phone, and the viewer gets a 503 naming the command that asks for it.
-`simlock doctor` reports whether it is granted. A person runs the command
-once at the Mac and allows the dialog.
+- **Its own responsible process.** `simlock-usb-capture` starts again as
+  its own child with the disclaim attribute before it touches AVFoundation.
+  The permission then belongs to the program, whether the daemon runs
+  under launchd or from a terminal, and never to `node` or the terminal
+  app.
+- **A stream never asks.** When the permission is missing, the program
+  exits with its own code before it touches the phone, and the viewer gets
+  a 503 that names `simlock device allow-camera`. A worker is often
+  unattended: a dialog shown when a viewer opens a stream would wait for a
+  person who is not there, and the viewer would time out.
+- **`simlock device allow-camera`** runs the program in a mode that asks,
+  so macOS shows its dialog. A person runs it once at the Mac, from any
+  terminal, and allows it.
+- **`simlock doctor`** reports whether the program holds the permission.
 
-A worker is often unattended. A dialog shown when a viewer opens a stream
-would wait for a person who is not there, and the viewer would time out.
+### 5. Releases sign the program with a Developer ID
 
-### 5. Ported code is recorded as vendored
+macOS keeps a grant only for the same program. An ad-hoc signature changes
+with every build, so each update would ask again. The release workflow
+signs `simlock-usb-capture` with an Apple Developer ID; macOS then
+recognizes later releases as the same program, and the grant stays.
+
+A worker that builds simlock from source gets an ad-hoc signature, and asks
+again after every rebuild. `doctor` reports the permission as missing,
+and the stream's 503 names the command, as in §4.
+
+### 6. Ported code is recorded as vendored
 
 The source's discovery, matching, start lock and disconnect handling are
 ported from agent-device (MIT, © Callstack). VENDORED-CODE.md and the
@@ -142,7 +182,12 @@ screen-capture `NOTICE.md` record which files and which upstream commit.
 
 - iPhones and iPads on iOS 17 to 26 can be watched, and so can any cabled
   iPhone on a Mac without Xcode 27, once the Camera permission is granted.
-- A worker that serves these phones needs one person at the Mac once.
+- A worker that serves these phones needs one person at the Mac once, and
+  again after a rebuild from source.
+- The release workflow needs a Developer ID certificate and its secrets.
+- The disclaim attribute is a private libSystem call. If Apple removes it,
+  the permission falls back to the daemon's `node`, and `allow-camera` has
+  to be run from a launchd job of the same `node`.
 - Simlock follows agent-device's lock file and matching rules. A change
   there needs a matching change here.
 - USB capture works over a cable only. Simlock lists only cabled iPhones,
@@ -160,6 +205,20 @@ screen-capture `NOTICE.md` record which files and which upstream commit.
   source is needed most on the Macs without it.
 - **Ask for the Camera permission when a stream opens.** Rejected: an
   unattended worker would hold the viewer until it times out.
+- **Let `node` or the terminal hold the permission.** Rejected: under
+  launchd the grant would cover every program that `node` runs, and a grant
+  given from a terminal would not reach the daemon at all.
+- **Ask again after every update, with no signing.** Rejected by the
+  maintainer: iPhones below iOS 27 would stop streaming after each update
+  until someone came to the Mac.
+- **Sign with a certificate made on each Mac.** Rejected by the
+  maintainer: simlock would write to the login keychain and re-sign on
+  every update.
+- **`simlock setup` or `simlock doctor --fix` asks for it.** Rejected by
+  the maintainer: agents run `setup` to install their tools, and a dialog
+  would wait on an unattended Mac; `doctor` only reports and cleans up.
+- **A rule for which capture owns a phone.** Not needed: captures of one
+  phone run side by side.
 - **Simlock's own start lock.** Rejected: a simlock stream and an
   agent-device recording starting together could capture each other's
   phones.
@@ -170,12 +229,3 @@ screen-capture `NOTICE.md` record which files and which upstream commit.
   encoder and lifecycle would sit beside simlock's own instead of behind
   the same `ScreenSource`, and every worker would need agent-device
   installed to stream an iPhone.
-
-## Open before acceptance
-
-These depend on measurements tracked in the feature's Open questions:
-
-- Whether a simlock stream and an agent-device recording can capture the
-  same phone at once, and which wins if not.
-- Which app holds the Camera permission when the daemon runs under launchd,
-  and so what the grant command is.
