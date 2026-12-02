@@ -1,6 +1,6 @@
 # 0101. A cabled iPhone streams through USB capture when CoreDevice cannot
 
-- **Status:** Proposed
+- **Status:** Accepted — not yet implemented
 - **Date:** 2026-12-02
 - **Issue:** [arifali123/simlock#1](https://github.com/arifali123/simlock/issues/1)
 - **Narrows:** [ADR 0031](0031-a-physical-iphone-streams-through-coredevice-behind-a-screen-source-seam.md)
