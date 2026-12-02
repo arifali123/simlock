@@ -164,13 +164,17 @@ console do not change.
 ### 5. Releases sign the program with a Developer ID
 
 macOS keeps a grant only for the same program. An ad-hoc signature changes
-with every build, so each update would ask again. The release workflow
-signs `simlock-usb-capture` with an Apple Developer ID; macOS then
-recognizes later releases as the same program, and the grant stays.
+with every build, so each update would ask again. The goal is a release
+signed with simlock's Apple Developer ID, with the hardened runtime and the
+camera entitlement: macOS then recognizes later releases as the same
+program, and the grant stays.
 
-A worker that builds simlock from source gets an ad-hoc signature, and asks
-again after every rebuild. `doctor` reports the permission as missing,
-and the stream's 503 names the command, as in §4.
+Until the signing credentials are set up, the release workflow signs when
+its secrets are present and otherwise ships the ad-hoc build with a
+warning in its log. Such a release asks for the permission again on every
+worker that updates to it. A worker that builds simlock from source is
+ad-hoc too. In both cases `doctor` reports the permission as missing, and
+the stream's 503 names the command, as in §4.
 
 ### 6. Ported code is recorded as vendored
 
@@ -184,7 +188,9 @@ screen-capture `NOTICE.md` record which files and which upstream commit.
   iPhone on a Mac without Xcode 27, once the Camera permission is granted.
 - A worker that serves these phones needs one person at the Mac once, and
   again after a rebuild from source.
-- The release workflow needs a Developer ID certificate and its secrets.
+- Simlock wants an Apple Developer ID certificate and its secrets in the
+  release workflow. Until then, each release costs every worker one more
+  grant.
 - The disclaim attribute is a private libSystem call. If Apple removes it,
   the permission falls back to the daemon's `node`, and `allow-camera` has
   to be run from a launchd job of the same `node`.
